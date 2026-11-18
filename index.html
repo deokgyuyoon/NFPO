@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NFPO: Multi-Step Likelihood-Ratio Correction for RLVR</title>
+  <meta name="description" content="NFPO augments PPO/GRPO-style RLVR objectives with an N-step forward trace, bridging local surrogates and the exact policy gradient. NeurIPS 2026.">
+  <meta property="og:title" content="Multi-Step Likelihood-Ratio Correction for Reinforcement Learning with Verifiable Rewards">
+  <meta property="og:description" content="N-Step Forward-Trace Policy Optimization (NFPO), NeurIPS 2026.">
+  <meta property="og:image" content="static/images/NFPO_v6.png">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&display=swap" rel="stylesheet">
+
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']] },
+      svg: { fontCache: 'global' }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f6f7fa;
+      --text: #1b1f27;
+      --muted: #5c6370;
+      --rule: #e2e5eb;
+      --blue: #003380;
+      --purple: #7b35c8;
+      --purple-tint: #f1eafb;
+      --maxw: 960px;
+    }
+    /* Paper figures have white backgrounds, so the page always uses the light theme. */
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 17px;
+      line-height: 1.65;
+    }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 16px; }
+
+    /* ---------- Hero ---------- */
+    header.hero { padding: 64px 0 32px; text-align: center; }
+    .venue {
+      display: inline-block; font-size: 13px; font-weight: 600; letter-spacing: .08em;
+      text-transform: uppercase; color: var(--purple); background: var(--purple-tint);
+      padding: 4px 12px; border-radius: 999px; margin-bottom: 18px;
+    }
+    h1 {
+      font-family: "Source Serif 4", Georgia, serif;
+      font-weight: 700; font-size: clamp(28px, 4.4vw, 44px); line-height: 1.18;
+      margin: 0 auto 22px; max-width: 880px; color: var(--text);
+    }
+    h1 .acr { color: var(--purple); }
+    .authors { font-size: 17px; margin: 0 auto 6px; max-width: 820px; }
+    .authors span { white-space: nowrap; margin: 0 8px; display: inline-block; }
+    .authors sup { color: var(--muted); }
+    .affils { color: var(--muted); font-size: 15px; margin: 6px 0 4px; }
+    .affils span { margin: 0 10px; white-space: nowrap; }
+    .links { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 26px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px;
+      border-radius: 999px; background: var(--text); color: var(--bg);
+      font-weight: 600; font-size: 15px;
+    }
+    .btn:hover { text-decoration: none; opacity: .88; }
+    .btn svg { width: 18px; height: 18px; fill: currentColor; }
+    .btn.disabled { opacity: .45; pointer-events: none; }
+
+    /* ---------- Sections ---------- */
+    section { padding: 28px 0; }
+    section + section { border-top: 1px solid var(--rule); }
+    h2 {
+      font-family: "Source Serif 4", Georgia, serif;
+      font-size: 28px; font-weight: 700; margin: 0 0 16px; color: var(--blue);
+    }
+    h3 { font-size: 18px; font-weight: 600; margin: 28px 0 8px; }
+    p { margin: 0 0 14px; }
+    .tldr {
+      background: var(--purple-tint); border-left: 4px solid var(--purple);
+      padding: 16px 20px; border-radius: 0 8px 8px 0; margin: 8px 0 0;
+    }
+    .tldr b { color: var(--purple); }
+
+    .figure { margin: 22px 0 8px; }
+    .figure img { width: 100%; height: auto; display: block; }
+    .caption { color: var(--muted); font-size: 14.5px; margin-top: 10px; line-height: 1.55; }
+
+    .eq {
+      background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+      padding: 6px 16px; margin: 14px 0; overflow-x: auto;
+    }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0; }
+    .card {
+      background: var(--surface); border: 1px solid var(--rule); border-radius: 10px;
+      padding: 16px 18px; text-align: center;
+    }
+    .card .label { font-weight: 700; margin-bottom: 4px; }
+    .card .sub { color: var(--muted); font-size: 14.5px; }
+    .card.ppo .label { color: var(--blue); }
+    .card.nfpo .label { color: var(--purple); }
+
+    ul.points { padding-left: 20px; margin: 8px 0 14px; }
+    ul.points li { margin-bottom: 6px; }
+
+    /* ---------- Tables ---------- */
+    .table-wrap { overflow-x: auto; margin: 16px 0 6px; }
+    table { border-collapse: collapse; width: 100%; font-size: 15px; font-variant-numeric: tabular-nums; }
+    th, td { padding: 7px 10px; text-align: center; white-space: nowrap; }
+    thead th { border-bottom: 2px solid var(--text); font-weight: 600; }
+    thead tr:first-child th { border-top: 2px solid var(--text); }
+    tbody tr:last-child td { border-bottom: 2px solid var(--text); }
+    tbody tr.group-start td { border-top: 1px solid var(--rule); }
+    td.left, th.left { text-align: left; }
+    td.model { font-weight: 600; color: var(--muted); }
+    tr.ours td { background: var(--purple-tint); }
+    tr.ours td.method { color: var(--purple); font-weight: 700; }
+    td b { font-weight: 700; }
+    .avg { border-left: 1px solid var(--rule); }
+
+    /* ---------- BibTeX ---------- */
+    .bib-wrap { position: relative; }
+    pre.bib {
+      background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+      padding: 16px 18px; overflow-x: auto; font-size: 14px; line-height: 1.5; margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .copy {
+      position: absolute; top: 10px; right: 10px; font: 600 13px "Inter", sans-serif;
+      border: 1px solid var(--rule); background: var(--bg); color: var(--text);
+      border-radius: 6px; padding: 4px 10px; cursor: pointer;
+    }
+    /* ---------- Case studies ---------- */
+    :root { --amp: 123, 53, 200; --damp: 230, 126, 34; }
+    .cs-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 16px; }
+    .cs-tab {
+      font: 500 14.5px "Inter", sans-serif; color: var(--text); background: var(--bg);
+      border: 1px solid var(--rule); border-radius: 999px; padding: 7px 14px; cursor: pointer;
+    }
+    .cs-tab .n { font-weight: 700; color: var(--muted); margin-right: 6px; }
+    .cs-tab[aria-selected="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+    .cs-tab[aria-selected="true"] .n { color: var(--bg); opacity: .7; }
+    .cs-card { border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
+    .cs-head {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 14px 18px; background: var(--surface); border-bottom: 1px solid var(--rule);
+    }
+    .cs-title { font-weight: 700; font-size: 17px; }
+    .cs-badge { font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+    .cs-badge.pos { background: rgba(var(--amp), .12); color: rgb(var(--amp)); }
+    .cs-badge.neg { background: rgba(var(--damp), .16); color: #b35a10; }
+    .cs-body { padding: 16px 18px 18px; }
+    .cs-label { font-size: 12.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+    .cs-prompt { margin: 0 0 16px; }
+    .cs-excerpt {
+      background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+      padding: 14px 16px; line-height: 2.15; font-size: 16px; margin-bottom: 10px;
+    }
+    .cs-excerpt .ctx { color: var(--muted); }
+    .tok {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14.5px;
+      border-radius: 4px; padding: 2px 1px; cursor: pointer; white-space: pre;
+      box-shadow: inset 0 -2px 0 rgba(0,0,0,.06);
+    }
+    .tok:hover, .tok.active { outline: 2px solid var(--text); outline-offset: 1px; }
+    .tok.focus { font-weight: 700; }
+    .cs-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin: 0 0 14px; }
+    .cs-legend .bar {
+      width: 160px; height: 10px; border-radius: 5px;
+      background: linear-gradient(90deg, rgba(var(--damp), .85), rgba(var(--damp), 0) 33%, rgba(var(--amp), 0) 33%, rgba(var(--amp), .85));
+      border: 1px solid var(--rule);
+    }
+    .cs-detail {
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px;
+    }
+    .cs-detail div { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; }
+    .cs-detail .k { font-size: 12.5px; color: var(--muted); }
+    .cs-detail .v { font-weight: 600; font-variant-numeric: tabular-nums; font-size: 15.5px; }
+    .cs-detail .v.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14.5px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+    .cs-chart { width: 100%; height: auto; display: block; margin: 4px 0 6px; }
+    .cs-chart-legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); margin-bottom: 12px; flex-wrap: wrap; }
+    .cs-chart-legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+    .cs-note { margin: 0; }
+    details.cs-table { margin-top: 14px; }
+    details.cs-table summary { cursor: pointer; font-weight: 600; font-size: 14.5px; color: var(--blue); }
+    details.cs-table table { font-size: 14px; margin-top: 10px; }
+    details.cs-table td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-align: left; white-space: pre; }
+    details.cs-table tr.clipped td { background: #fff3d6; }
+    details.cs-table tr.focusrow td { font-weight: 700; }
+    @media (max-width: 640px) {
+      .cs-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .cs-detail div:first-child { grid-column: 1 / -1; }
+    }
+
+    footer { color: var(--muted); font-size: 14px; text-align: center; padding: 28px 0 48px; border-top: 1px solid var(--rule); }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      header.hero { padding-top: 40px; }
+      .two-col { grid-template-columns: 1fr; }
+      h2 { font-size: 24px; }
+    }
+  </style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="venue">NeurIPS 2026</div>
+    <h1>Multi-Step Likelihood-Ratio Correction for Reinforcement Learning with Verifiable Rewards</h1>
+
+    <div class="authors">
+      <span>Deokgyu Yoon<sup>1,*</sup></span>
+      <span>Hyungkyu Kang<sup>2,*</sup></span>
+      <span>Joongkyu Lee<sup>1,*</sup></span>
+      <span>Byeongchan Kim<sup>1</sup></span>
+      <span>Gyungin Shin<sup>2</sup></span>
+      <span>Sungrae Park<sup>2</sup></span>
+      <span>Min-hwan Oh<sup>1</sup></span>
+    </div>
+    <div class="affils">
+      <span><sup>1</sup>Seoul National University</span>
+      <span><sup>2</sup>Upstage</span>
+      <span><sup>*</sup>Equal contribution</span>
+    </div>
+
+    <div class="links">
+      <!-- TODO: replace href with the arXiv / OpenReview link, then remove "disabled" -->
+      <a class="btn disabled" href="#" aria-disabled="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15a0 0 0 0 1 0 0H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm8 1.5V8h4.5L14 3.5zM8 12h8v1.6H8V12zm0 3.4h8V17H8v-1.6z"/></svg>
+        Paper
+      </a>
+      <a class="btn disabled" href="#" aria-disabled="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v2H4V4zm0 4h10v2H4V8zm0 4h16v2H4v-2zm0 4h10v2H4v-2z"/></svg>
+        arXiv
+      </a>
+      <a class="btn" href="https://github.com/oh-lab/NFPO">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.7 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>
+        Code
+      </a>
+      <a class="btn" href="#bibtex">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4V3z"/></svg>
+        BibTeX
+      </a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="wrap">
+      <div class="figure">
+        <img src="static/images/NFPO_v6.png" alt="Left: PPO/GRPO objective multiplies each token ratio by 1, NFPO multiplies it by the N-step forward trace. Right: as the horizon N grows, truncation bias falls and variance rises; NFPO sits at the minimum of total error.">
+        <div class="caption"><b>NFPO</b> corrects the bias of <i>local</i> PPO/GRPO-style objectives by reweighting each token likelihood ratio $\rho_t = \pi(y_t\mid s_t)/\mu(y_t\mid s_t)$ with a <i>forward trace</i> $\Gamma^{(N)}_{t+1}$. The trace horizon $N$ controls the bias&ndash;variance trade-off, interpolating between PPO/GRPO ($N=1$) and the exact policy-gradient objective ($N=T$).</div>
+      </div>
+      <p class="tldr"><b>TL;DR.</b> PPO/GRPO-style RLVR objectives drop the future likelihood ratios that appear in the exact policy-improvement identity. NFPO keeps the next $N-1$ of them as a <i>forward trace</i>. It needs no extra rollouts or forward/backward passes, it outperforms or matches GRPO, GSPO, and DPPO on almost every math benchmark, and outperforms DPPO on logic, code, and multi-turn agentic tasks.</p>
+    </div>
+  </section>
+
+  <section id="abstract">
+    <div class="wrap">
+      <h2>Abstract</h2>
+      <p>Reinforcement learning with verifiable rewards (RLVR) plays a pivotal role in improving the reasoning ability of large language models. However, widely used PPO surrogate objectives are fundamentally <i>local</i>, as they rely on a local approximation of the exact policy gradient objective. While this approximation improves stability by reducing the variance induced by importance sampling, it also introduces structural bias into the surrogate objective, which must be controlled through trust region mechanisms.</p>
+      <p>In this work, we introduce the $N$-step forward trace, which augments the PPO surrogate objective using the cumulative likelihood ratio of the next $N-1$ tokens. Building on this idea, we propose $N$-Step Forward-Trace Policy Optimization (NFPO), a practical RLVR algorithm that integrates the $N$-step forward trace into the masked policy gradient framework. NFPO provides a continuous bridge between the PPO surrogate objective and the exact policy gradient objective, offering a principled mechanism for controlling the bias&ndash;variance trade-off. Our theoretical analysis shows that, with an appropriate choice of $N$, the proposed objective yields a tighter policy-improvement bound than the standard PPO surrogate. Experiments on comprehensive reasoning benchmarks demonstrate that NFPO consistently improves performance, supporting our theoretical findings.</p>
+    </div>
+  </section>
+
+  <section id="method">
+    <div class="wrap">
+      <h2>Method</h2>
+
+      <h3>What the local surrogate leaves out</h3>
+      <p>For a rollout policy $\mu$ and an updated policy $\pi$, the policy improvement is exactly</p>
+      <div class="eq">$$\mathcal{J}(\pi)-\mathcal{J}(\mu)=\mathbb{E}_{y\sim\mu}\Big[R(y)\sum_{t=1}^{T}(\rho_t-1)\,\Gamma_{t+1}\Big],\qquad \Gamma_{t+1}:=\prod_{j=t+1}^{T}\rho_j .$$</div>
+      <p>Each token is credited both for its own policy change $(\rho_t-1)$ and for the change in the future continuation it leads to, $\Gamma_{t+1}$. PPO/GRPO-style objectives replace $\Gamma_{t+1}$ with $1$.</p>
+      <div class="two-col">
+        <div class="card ppo"><div class="label">PPO / GRPO</div>$\Gamma_{t+1}=1$<div class="sub">biased, low variance</div></div>
+        <div class="card nfpo"><div class="label">Exact objective</div>$\Gamma_{t+1}=\prod_{j=t+1}^{T}\rho_j$<div class="sub">unbiased, high variance</div></div>
+      </div>
+
+      <h3>The $N$-step forward trace</h3>
+      <p>Keeping only the next $N-1$ future ratios gives the $N$-step surrogate. Its policy-improvement bound splits into a truncation bias that shrinks with $N$ and an estimation-variance term that grows with $N$:</p>
+      <div class="eq">$$\mathcal{J}(\pi)-\mathcal{J}(\mu)\;\ge\;\widehat{\mathcal{L}}^{(N)}_{\mu}(\pi)\;-\;\underbrace{2\xi(T-N)(T-N+1)\big(D^{\max}_{\mathrm{TV}}\big)^2}_{\text{truncation bias}}\;-\;\underbrace{B_N\sqrt{\tfrac{2\log(1/\alpha)}{G}}}_{\text{estimation variance}},$$</div>
+      <p>where $B_N:=\xi\epsilon\sum_{t=1}^{T}(1+\epsilon)^{\min\{N-1,T-t\}}$. An intermediate $N$ gives a tighter bound than the local surrogate ($N=1$).</p>
+
+      <div class="figure" style="max-width:620px;margin-left:auto;margin-right:auto">
+        <img src="static/images/bias_variance_tradeoff.png" alt="Bias and variance of the N-step surrogate on a token MDP: bias falls and variance rises as N grows.">
+        <div class="caption">Bias&ndash;variance trade-off of the $N$-step surrogate objective on a controlled token-MDP example.</div>
+      </div>
+
+      <h3>NFPO objective</h3>
+      <p>NFPO keeps the standard RLVR pipeline and replaces the local token weight with a clipped $N$-step correction inside a TV-masked policy gradient:</p>
+      <div class="eq">$$\widehat{\mathcal{L}}^{(N)}_{\mu,\mathrm{NFPO}}(\pi)=\frac{1}{G}\sum_{i=1}^{G}\sum_{t=1}^{T}M_t^{(i)}\,\widehat A^{(i)}\,\rho_t^{(i)}\,\bar\Gamma^{(N,i)}_{t+1},\qquad \bar\Gamma^{(N,i)}_{t+1}:=\operatorname{clip}\Big(\prod_{j=t+1}^{\min\{t+N-1,T\}}\rho^{(i)}_{j,\beta},\;1-\epsilon_{\mathrm{low}},\;1+\epsilon_{\mathrm{high}}\Big).$$</div>
+      <ul class="points">
+        <li>The trace is <b>stop-gradient</b>; the mask $M_t^{(i)}$ enforces a total-variation trust region.</li>
+        <li>Rollout-engine log-probs are used as $\mu$, and the trace reuses ratios already computed for the surrogate, so <b>no extra rollouts, verifier calls, or forward/backward passes</b> are needed.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="results">
+    <div class="wrap">
+      <h2>Experiments</h2>
+
+      <h3>Mathematical reasoning</h3>
+      <p>Qwen3-1.7B-Base trained on MATH levels 3&ndash;5 ($N=4$) and Qwen3-8B-Base trained on DAPO-Math-17k ($N=8$). Pass@1 averaged over 32 samples.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th class="left">Model</th><th class="left">Method</th><th>AIME24</th><th>AIME25</th><th>AIME26</th><th>AMC23</th><th>MATH500</th><th>Minerva</th><th>Olympiad</th><th class="avg">Avg.</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="left model" rowspan="4">Qwen3-1.7B</td><td class="left method">GRPO</td><td>9.4</td><td>5.0</td><td>4.7</td><td>42.5</td><td>69.0</td><td>22.5</td><td>31.5</td><td class="avg">26.4</td></tr>
+            <tr><td class="left method">GSPO</td><td>9.8</td><td>5.5</td><td>5.3</td><td>41.6</td><td>69.2</td><td>22.4</td><td>32.4</td><td class="avg">26.6</td></tr>
+            <tr><td class="left method">DPPO</td><td>10.6</td><td>6.6</td><td>5.6</td><td>42.4</td><td>71.5</td><td>24.6</td><td>34.1</td><td class="avg">27.9</td></tr>
+            <tr class="ours"><td class="left method">NFPO</td><td><b>13.3</b></td><td><b>7.4</b></td><td><b>8.1</b></td><td><b>49.6</b></td><td><b>74.5</b></td><td><b>26.2</b></td><td><b>36.0</b></td><td class="avg"><b>30.7</b></td></tr>
+            <tr class="group-start"><td class="left model" rowspan="4">Qwen3-8B</td><td class="left method">GRPO</td><td>27.4</td><td>22.9</td><td>23.0</td><td>74.1</td><td>87.2</td><td>35.1</td><td>52.7</td><td class="avg">46.1</td></tr>
+            <tr><td class="left method">GSPO</td><td>29.1</td><td>23.9</td><td>25.8</td><td>71.5</td><td>87.0</td><td>37.1</td><td>53.1</td><td class="avg">46.8</td></tr>
+            <tr><td class="left method">DPPO</td><td>34.7</td><td>25.6</td><td>26.5</td><td>79.1</td><td>88.6</td><td><b>39.9</b></td><td>56.5</td><td class="avg">50.1</td></tr>
+            <tr class="ours"><td class="left method">NFPO</td><td><b>36.4</b></td><td><b>28.4</b></td><td><b>28.6</b></td><td><b>82.0</b></td><td><b>89.2</b></td><td>39.0</td><td><b>57.1</b></td><td class="avg"><b>51.5</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="figure">
+        <img src="static/images/Learning_Dynamics_1.7B.png" alt="Training reward, response length, KL divergence, and per-benchmark accuracy over training for GRPO, GSPO, DPPO, and NFPO on Qwen3-1.7B-Base.">
+        <div class="caption">Learning dynamics on Qwen3-1.7B-Base. Top: training reward, mean response length, and KL divergence. Bottom: per-benchmark accuracy.</div>
+      </div>
+
+      <div class="figure">
+        <img src="static/images/Learning_Dynamics_8B.png" alt="Training reward, response length, KL divergence, and per-benchmark accuracy over training for GRPO, GSPO, DPPO, and NFPO on Qwen3-8B-Base.">
+        <div class="caption">Learning dynamics on Qwen3-8B-Base. Top: training reward, mean response length, and KL divergence. Bottom: per-benchmark accuracy.</div>
+      </div>
+
+      <h3>Beyond mathematical reasoning</h3>
+      <p>The same configuration ($N=4$, trace clip $[0.8,1.2]$) on four more domains, compared with DPPO, the strongest math baseline. Qwen3-1.7B-Base for Countdown, PRIME Code, and Sudoku; Qwen2.5-1.5B-Instruct for ALFWorld.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th class="left">Method</th><th>Countdown<br><span style="font-weight:400;color:var(--muted)">logical reasoning</span></th><th>PRIME Code<br><span style="font-weight:400;color:var(--muted)">code generation</span></th><th>ALFWorld<br><span style="font-weight:400;color:var(--muted)">multi-turn agent</span></th><th>Sudoku<br><span style="font-weight:400;color:var(--muted)">multi-turn puzzle</span></th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="left method">DPPO</td><td>46.8</td><td>23.6</td><td>76.5</td><td>0.318</td></tr>
+            <tr class="ours"><td class="left method">NFPO</td><td><b>52.4</b></td><td><b>26.3</b></td><td><b>86.0</b></td><td><b>0.656</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption">Pass@1 for Countdown, PRIME Code, and ALFWorld; episode return for Sudoku.</p>
+
+      <div class="figure">
+        <img src="static/images/domain_validation_curves_1x4.png" alt="Validation curves over training on Countdown, PRIME Code, ALFWorld, and Sudoku; NFPO stays above DPPO.">
+        <div class="caption">Validation performance throughout training on Countdown, PRIME Code, ALFWorld, and Sudoku.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="analysis">
+    <div class="wrap">
+      <h2>What the Forward Trace Learns</h2>
+
+      <h3>1. Stronger correction on reasoning tokens</h3>
+      <div class="table-wrap" style="max-width:560px">
+        <table>
+          <thead><tr><th class="left"></th><th>$\mathbb{E}_t\big[|\rho_t-1|\big]$</th><th>$\mathbb{E}_t\big[|\rho_t\bar\Gamma^{(N)}_{t+1}-1|\big]$</th></tr></thead>
+          <tbody>
+            <tr><td class="left">All tokens</td><td>0.0278</td><td><b>0.0722</b></td></tr>
+            <tr><td class="left">Reasoning tokens</td><td>0.0531</td><td><b>0.1078</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The forward trace amplifies correction most on reasoning tokens, with the largest change at self-correction pivots such as &ldquo;Wait, let&rsquo;s think differently.&rdquo;</p>
+
+      <h3>2. A semantic low-pass filter</h3>
+      <div class="figure">
+        <img src="static/images/low-pass-filter.png" alt="Left: token-level ratio oscillates around 1 while the trace-corrected ratio is smoother. Right: switch frequency drops from 0.2018 to 0.1008.">
+        <div class="caption">(Left) Token-level ($\rho_t$) and trace-corrected ($\rho_t\cdot\bar\Gamma^{(N,i)}_{t+1}$) likelihood ratios along a 50-token rollout segment. (Right) Batch-averaged switch frequency drops from 20.18% to 10.08%.</div>
+      </div>
+
+      <h3>3. An intermediate horizon works best</h3>
+      <div class="figure">
+        <img src="static/images/ablation_n.png" alt="Forward-trace variance grows with N, switch frequency falls, and benchmark performance peaks at N=4.">
+        <div class="caption">Ablation over $N$ ($N=1$ is DPPO). (Left) Forward-trace variance. (Middle) Switch frequency. (Right) Benchmark performance: it peaks at $N=4$, and every $N&gt;1$ beats $N=1$.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="cases">
+    <div class="wrap">
+      <h2>Case Studies</h2>
+      <p>Representative spans from rollouts during NFPO training (Appendix). In the first four cases the forward trace <b>amplifies</b> the update on spans that start or switch reasoning steps, even when the local ratio $\rho_t$ is almost exactly $1$. In the last case it <b>dampens</b> the penalty on a valid self-correction inside a failed trajectory.</p>
+
+      <div class="cs-tabs" role="tablist" id="cs-tabs"></div>
+
+      <article class="cs-card" id="cs-card" aria-live="polite">
+        <div class="cs-head">
+          <div class="cs-title" id="cs-title"></div>
+          <span class="cs-badge" id="cs-badge"></span>
+        </div>
+        <div class="cs-body">
+          <p class="cs-label">Prompt</p>
+          <p class="cs-prompt" id="cs-prompt"></p>
+
+          <p class="cs-label">Response excerpt</p>
+          <div class="cs-excerpt" id="cs-excerpt"></div>
+          <div class="cs-legend">
+            <span>dampened</span><span class="bar" aria-hidden="true"></span><span>amplified</span>
+            <span>&middot; token color = clipped trace $\bar\Gamma^{(N)}_{t+1}$ (range $[0.8,\,1.4]$); hover or tap a token for its values</span>
+          </div>
+
+          <div class="cs-detail" id="cs-detail"></div>
+
+          <svg class="cs-chart" id="cs-chart" role="img" aria-label="Per-token local ratio and clipped forward trace"></svg>
+          <div class="cs-chart-legend">
+            <span><i style="background:#9aa1ad"></i>local ratio $\rho_t$</span>
+            <span><i style="background:repeating-linear-gradient(90deg,rgba(123,53,200,.5) 0 6px,transparent 6px 10px)"></i>raw trace $\Gamma^{(N)}_{t+1}$</span>
+            <span><i style="background:rgb(123,53,200)"></i>clipped trace $\bar\Gamma^{(N)}_{t+1}$</span>
+            <span><i style="background:repeating-linear-gradient(90deg,#c4c8d0 0 4px,transparent 4px 7px)"></i>neutral ($=1$)</span>
+          </div>
+
+          <p class="cs-note" id="cs-note"></p>
+
+          <details class="cs-table">
+            <summary>Per-token values</summary>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>idx</th><th class="left">token</th><th>$\rho_t$</th><th>$\Gamma^{(N)}_{t+1}$</th><th>$\bar\Gamma^{(N)}_{t+1}$</th><th>$\hat A_t$</th></tr></thead>
+                <tbody id="cs-rows"></tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="bibtex">
+    <div class="wrap">
+      <h2>BibTeX</h2>
+      <div class="bib-wrap">
+        <button class="copy" type="button" onclick="copyBib(this)">Copy</button>
+<pre class="bib" id="bib-text">@inproceedings{yoon2026nfpo,
+  title     = {Multi-Step Likelihood-Ratio Correction for Reinforcement Learning with Verifiable Rewards},
+  author    = {Yoon, Deokgyu and Kang, Hyungkyu and Lee, Joongkyu and Kim, Byeongchan and Shin, Gyungin and Park, Sungrae and Oh, Min-hwan},
+  booktitle = {Advances in Neural Information Processing Systems},
+  year      = {2026}
+}</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">Seoul National University &middot; Upstage</div>
+</footer>
+
+<script>
+  /* Case studies from the paper appendix.
+     tokens: [idx, surface text, rho_t, raw trace Gamma^(N)_{t+1}, clipped trace, (optional) focus] */
+  var CASES = [
+    {
+      title: 'Goal definition', sign: 'pos', adv: '+0.625',
+      prompt: 'Palindromic primes are two-digit prime numbers whose reversed digits also form a prime. Find the sum of all palindromic primes less than $50$.',
+      before: 'To find the sum of all palindromic primes less than 50,',
+      after: ' prime when their digits are reversed. …',
+      tokens: [[17,' we',1.000,2.67,1.400],[18,' first',0.976,2.74,1.400],[19,' need',1.000,2.74,1.400],[20,' to',1.000,2.77,1.400],
+               [21,' identify',1.000,4.77,1.400],[22,' all',2.737,1.74,1.400],[23,' two',1.000,1.74,1.400],[24,'-digit',1.000,1.74,1.400],
+               [25,' prime',1.000,1.74,1.400],[26,' numbers',1.000,1.74,1.400],[27,' that',1.011,1.73,1.400],[28,' remain',1.725,1.00,1.000]],
+      note: 'The highlighted span is an early planning phrase, not part of the final answer. Several tokens have local ratios close to one, but their forward traces are large enough to hit the upper clipping bound because the continuation opened by this subgoal becomes substantially more likely under the updated policy. The forward trace captures a span-level signal that is mostly invisible to the local token ratio alone.'
+    },
+    {
+      title: 'Self-correction to an alternative approach', sign: 'pos', adv: '+0.875',
+      prompt: 'Each face of a cube is painted either red or blue, each with probability $1/2$. The color of each face is determined independently. What is the probability that the painted cube can be placed on a horizontal surface so that the four vertical faces are all the same color?',
+      before: '… we can find a smarter way. Considering the Complementary Event: Let’s think about the complementary event: it',
+      after: ' ⋯',
+      tokens: [[2860,' is',0.965,0.97,0.973],[2861,' counted',1.006,0.97,0.965],[2862,' ',1.000,0.96,0.965],[2863,'4',0.999,1.58,1.400],
+               [2864,' times',1.000,1.58,1.400],[2865,' in',1.000,1.59,1.400],[2866,' total',1.002,1.82,1.400],[2867,'.\n\n',0.965,1.88,1.400],
+               [2868,'Wait',0.998,2.94,1.400,true],[2869,',',1.000,2.95,1.400],[2870,' let',1.637,1.80,1.400],[2871,"'s",1.000,1.80,1.400],
+               [2872,' think',1.006,1.79,1.400],[2873,' differently',1.147,1.56,1.400],[2874,'.\n\n',1.000,1.56,1.400],[2875,'Total',1.559,1.00,1.003],
+               [2876,' color',1.003,1.00,1.000],[2877,'ings',1.000,1.00,1.000],[2878,':',1.000,1.00,1.000],[2879,' \\(',1.000,1.00,1.000],
+               [2880,'2',1.000,1.00,1.000],[2881,'^',1.000,1.00,1.000],[2882,'6',1.000,1.04,1.044],[2883,' =',1.000,1.04,1.044],[2884,' ',1.000,1.04,1.038]],
+      note: 'The model first attempts a complementary-event argument, notices that the counting is becoming awkward, and switches strategy with “Wait, let’s think differently.” The focus token <b>Wait</b> has an almost unchanged local ratio ($\\rho_t=0.998$), but its raw forward trace rises to $\\Gamma^{(N)}_{t+1}=2.94$ and is clipped to $\\bar\\Gamma^{(N)}_{t+1}=1.400$. The local ratio misses this pivot; the forward trace captures it.'
+    },
+    {
+      title: 'Causal connector', sign: 'pos', adv: '+0.875',
+      prompt: 'Find the remainder when $1+2+2^2+\\cdots+2^{100}$ is divided by $7$.',
+      before: '… the exponent modulo 3.',
+      after: ', we can find 2¹⁰¹ mod 7. …',
+      tokens: [[636,' Since',1.000,2.66,1.400],[637,' the',1.000,2.66,1.400],[638,' pattern',1.015,2.62,1.400],[639,' repeats',1.000,2.62,1.400],
+               [640,' every',1.000,2.62,1.400],[641,' ',1.000,2.62,1.400],[642,'3',1.000,2.62,1.400],[643,' ex',2.618,1.00,0.999],[644,'ponents',1.000,0.97,0.967]],
+      note: 'The highlighted span is a causal transition into the periodicity argument. These tokens do not perform the computation themselves, but together they mark the step where a modular pattern becomes the final answer. The forward trace assigns high weight to this connector span, even though the local ratios leave it nearly unchanged.'
+    },
+    {
+      title: 'Consolidation connector', sign: 'pos', adv: '+0.375',
+      prompt: 'A standard six-sided die is rolled twice. What is the probability that the difference between the two rolls is $2$?',
+      before: '… (y = 4, 8',
+      after: ' (1,3), (2,4), …',
+      tokens: [[1439,')',1.000,2.95,1.400],[1440,' (',1.000,4.14,1.400],[1441,'Invalid',1.000,4.14,1.400],[1442,')\n\n',1.000,4.14,1.400],
+               [1443,'So',1.000,4.14,1.400],[1444,',',1.000,4.14,1.400],[1445,' the',1.000,4.14,1.400],[1446,' valid',2.954,1.40,1.400],
+               [1447,' pairs',1.404,1.00,1.000],[1448,' are',1.000,1.00,1.000],[1449,':',1.000,1.00,1.000]],
+      note: 'The highlighted span is a consolidation connector that moves from rejecting invalid outcomes to listing the valid pairs. The forward trace weights this consolidation step as a whole rather than any single token.'
+    },
+    {
+      title: 'Self-correction in a failed trajectory', sign: 'neg', adv: '−0.500',
+      prompt: 'Either increasing the radius or the height of a cylinder by six inches will result in the same volume. The original height of the cylinder is two inches. What is the original radius in inches?',
+      before: '… 2\\sqrt',
+      after: ' …',
+      tokens: [[867,'{',1.000,0.90,0.900],[868,'7',1.000,0.70,0.800],[869,'}',1.000,0.70,0.800],[870,' \\',1.000,0.70,0.800],
+               [871,']\n\n',1.000,0.70,0.800],[872,'However',0.998,0.56,0.800,true],[873,',',1.000,0.56,0.800],[874,' this',0.901,0.62,0.800],
+               [875,' does',0.782,0.80,0.800],[876,' not',1.000,0.80,0.800],[877,' fit',1.000,0.80,0.800],[878,' the',0.999,0.80,0.800],
+               [879,' context',0.798,0.98,0.984],[880,' of',0.999,1.05,1.047],[881,' the',1.000,1.05,1.047],[882,' problem',1.000,1.05,1.047],
+               [883,'.',0.999,1.08,1.083],[884,' Let',1.000,1.05,1.052],[885,"'s",1.000,1.05,1.052],[886,' re',0.986,1.05,1.052],
+               [887,'-e',1.063,0.94,0.942],[888,'valuate',1.000,0.94,0.942]],
+      note: 'The symmetric counterpart of Case 2. The trajectory ultimately fails (reward $0$), so the advantage is negative ($\\hat A_t=-0.500$) and a purely local surrogate would penalize every token by the same scale. The forward trace drops to $\\Gamma^{(N)}_{t+1}=0.56$ on <b>However</b> and stays low across “However, this does not fit the context … Let’s re-evaluate”; clipped at the lower bound $0.8$, it still reduces the effective gradient on this span by 20% relative to the local-only update.'
+    }
+  ];
+
+  function tokColor(c) {
+    if (c > 1) { var a = Math.min(1, (c - 1) / 0.4) * 0.55; return 'rgba(123,53,200,' + a.toFixed(3) + ')'; }
+    if (c < 1) { var b = Math.min(1, (1 - c) / 0.2) * 0.6; return 'rgba(230,126,34,' + b.toFixed(3) + ')'; }
+    return 'transparent';
+  }
+  function showTok(t) { return t.replace(/\n/g, '↵'); }
+  /* Clean label for tables: drop the leading space, name whitespace-only tokens, write newlines as \n. */
+  function labelTok(t) {
+    if (t.trim() === '') return '(space)';
+    return t.replace(/^ +/, '').replace(/\n/g, '\\n');
+  }
+  function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function typeset(els) { if (window.MathJax && MathJax.typesetPromise) { MathJax.typesetPromise(els).catch(function () {}); } }
+
+  var csState = { i: 0, active: null };
+
+  function setActive(k) {
+    var c = CASES[csState.i], t = c.tokens[k];
+    csState.active = k;
+    document.querySelectorAll('#cs-excerpt .tok').forEach(function (el) { el.classList.toggle('active', +el.dataset.k === k); });
+    document.querySelectorAll('#cs-chart .col').forEach(function (el) { el.setAttribute('opacity', +el.dataset.k === k ? 1 : 0); });
+    var cells = [['token', labelTok(t[1]), true], ['local ratio ρₜ', t[2].toFixed(3)],
+                 ['raw trace', t[3].toFixed(2)], ['clipped trace', t[4].toFixed(3)], ['advantage Âₜ', c.adv]];
+    document.getElementById('cs-detail').innerHTML = cells.map(function (x) {
+      return '<div><div class="k">' + x[0] + '</div><div class="v' + (x[2] ? ' mono' : '') + '">' + esc(x[1]) + '</div></div>';
+    }).join('');
+  }
+
+  function drawChart(c) {
+    var svg = document.getElementById('cs-chart');
+    var W = 900, H = 200, L = 44, R = 10, T = 12, B = 22, n = c.tokens.length;
+    var lo = Math.log(0.5), hi = Math.log(5.2);
+    var y = function (v) { return T + (H - T - B) * (1 - (Math.log(v) - lo) / (hi - lo)); };
+    var step = (W - L - R) / n, x = function (k) { return L + step * (k + 0.5); };
+    var s = '';
+    c.tokens.forEach(function (t, k) {
+      s += '<rect class="col" data-k="' + k + '" x="' + (L + step * k) + '" y="' + T + '" width="' + step + '" height="' + (H - T - B) + '" fill="#eef0f4" opacity="0"/>';
+    });
+    [0.5, 0.8, 1, 1.4, 2, 3, 5].forEach(function (v) {
+      s += '<text x="' + (L - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="12" fill="#5c6370">' + v + '</text>';
+      if (v !== 1) s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="#eef0f4"/>';
+    });
+    s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(1) + '" y2="' + y(1) + '" stroke="#c4c8d0" stroke-dasharray="4 3"/>';
+    var path = function (j) { return c.tokens.map(function (t, k) { return (k ? 'L' : 'M') + x(k).toFixed(1) + ' ' + y(t[j]).toFixed(1); }).join(' '); };
+    s += '<path d="' + path(3) + '" fill="none" stroke="rgba(123,53,200,.45)" stroke-width="2" stroke-dasharray="6 4"/>';
+    s += '<path d="' + path(2) + '" fill="none" stroke="#9aa1ad" stroke-width="2"/>';
+    s += '<path d="' + path(4) + '" fill="none" stroke="rgb(123,53,200)" stroke-width="2.5"/>';
+    c.tokens.forEach(function (t, k) {
+      s += '<circle cx="' + x(k) + '" cy="' + y(t[2]) + '" r="3.5" fill="#9aa1ad"/>';
+      s += '<circle cx="' + x(k) + '" cy="' + y(t[4]) + '" r="' + (t[5] ? 6 : 4) + '" fill="rgb(123,53,200)"' + (t[5] ? ' stroke="#1b1f27" stroke-width="2"' : '') + '/>';
+    });
+    c.tokens.forEach(function (t, k) {
+      s += '<rect data-k="' + k + '" x="' + (L + step * k) + '" y="0" width="' + step + '" height="' + H + '" fill="transparent" style="cursor:pointer"/>';
+    });
+    s += '<text x="' + L + '" y="' + (H - 4) + '" font-size="12" fill="#5c6370">token position → (log scale)</text>';
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.innerHTML = s;
+    svg.querySelectorAll('rect[fill="transparent"]').forEach(function (r) {
+      var k = +r.dataset.k;
+      r.addEventListener('mouseenter', function () { setActive(k); });
+      r.addEventListener('click', function () { setActive(k); });
+    });
+  }
+
+  function renderCase(i) {
+    csState.i = i;
+    var c = CASES[i];
+    document.querySelectorAll('.cs-tab').forEach(function (b, j) { b.setAttribute('aria-selected', j === i ? 'true' : 'false'); });
+    document.getElementById('cs-title').textContent = 'Case ' + (i + 1) + ': ' + c.title;
+    var badge = document.getElementById('cs-badge');
+    badge.className = 'cs-badge ' + c.sign;
+    badge.textContent = c.sign === 'pos' ? 'Amplified · Â = ' + c.adv : 'Dampened · Â = ' + c.adv;
+    document.getElementById('cs-prompt').innerHTML = c.prompt;
+
+    var h = '<span class="ctx">' + esc(c.before) + '</span>';
+    c.tokens.forEach(function (t, k) {
+      var parts = t[1].split('\n'), first = parts[0];
+      var title = 'local ratio ' + t[2].toFixed(3) + ' | raw trace ' + t[3].toFixed(2) + ' | clipped trace ' + t[4].toFixed(3);
+      h += '<span class="tok' + (t[5] ? ' focus' : '') + '" data-k="' + k + '" title="' + title + '" style="background:' + tokColor(t[4]) + '">' +
+           esc(first || '') + (parts.length > 1 ? '↵' : '') + '</span>';
+      if (parts.length > 1) h += '<br>';
+    });
+    h += '<span class="ctx">' + esc(c.after) + '</span>';
+    var ex = document.getElementById('cs-excerpt');
+    ex.innerHTML = h;
+    ex.querySelectorAll('.tok').forEach(function (el) {
+      var k = +el.dataset.k;
+      el.addEventListener('mouseenter', function () { setActive(k); });
+      el.addEventListener('click', function () { setActive(k); });
+    });
+
+    document.getElementById('cs-note').innerHTML = c.note;
+    document.getElementById('cs-rows').innerHTML = c.tokens.map(function (t) {
+      return '<tr class="' + (Math.abs(t[3] - t[4]) > 0.005 && (t[4] >= 1.4 || t[4] <= 0.8) ? 'clipped' : '') + (t[5] ? ' focusrow' : '') + '">' +
+        '<td>' + t[0] + '</td><td class="mono">' + esc(labelTok(t[1])) + '</td><td>' + t[2].toFixed(3) + '</td><td>' +
+        t[3].toFixed(2) + '</td><td>' + t[4].toFixed(3) + '</td><td>' + c.adv + '</td></tr>';
+    }).join('');
+
+    drawChart(c);
+    var focus = c.tokens.findIndex(function (t) { return t[5]; });
+    if (focus < 0) focus = c.tokens.findIndex(function (t) { return t[3] === Math.max.apply(null, c.tokens.map(function (u) { return u[3]; })); });
+    setActive(focus);
+    typeset([document.getElementById('cs-prompt'), document.getElementById('cs-note')]);
+  }
+
+  (function initCases() {
+    var tabs = document.getElementById('cs-tabs');
+    tabs.innerHTML = CASES.map(function (c, i) {
+      return '<button class="cs-tab" role="tab" type="button" data-i="' + i + '"><span class="n">' + (i + 1) + '</span>' + c.title + '</button>';
+    }).join('');
+    tabs.querySelectorAll('.cs-tab').forEach(function (b) { b.addEventListener('click', function () { renderCase(+b.dataset.i); }); });
+    renderCase(0);
+  })();
+
+  function copyBib(btn) {
+    var text = document.getElementById('bib-text').innerText;
+    var done = function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {});
+    }
+  }
+</script>
+</body>
+</html>
